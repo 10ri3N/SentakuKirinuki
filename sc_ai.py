@@ -127,7 +127,9 @@ class Model:
                 torch.nn.functional.conv2d(torch.ones(1, 1, 4, 4, device="cuda"), torch.ones(1, 1, 3, 3, device="cuda")).sum().item(); self.dev = "cuda"
             except RuntimeError:
                 pass
-        self.dtype = torch.bfloat16 if self.dev == "cuda" else torch.float32
+        if self.dev == "cpu":
+            raise RuntimeError("NVIDIA製GPU（GTX 16 / RTX 20 以降）が必要です")
+        self.dtype = torch.bfloat16
         name = self.find()
 
         class Sam2(Sam2VideoModel):        # 開発版の transformers は、共有されたバッファをパラメータとして探して失敗する

@@ -8,23 +8,21 @@
 
 ## 必要なもの
 
-- Windows 10 / 11（64bit）
-- AviUtl ExEdit2 version 2.1.23 以降
-- 空き容量 **約9GB**（準備が終わると約5GB に減ります）
-- 初回だけネット接続（約3.6GB をダウンロード）
+| 項目 | 内容 |
+|---|---|
+| GPU | **NVIDIA製 GTX 16 / RTX 20 シリーズ以降（必須）**。ドライバー 580 以降、GPU メモリ 6GB 以上を推奨 |
+| OS | Windows 10 / 11（64bit） |
+| AviUtl2 | version 2.1.23 以降 |
+| 空き容量 | 約9GB（準備が終わると約5GB に減ります） |
+| ネット接続 | 初回だけ（約3.6GB をダウンロード） |
 
-**GPU が無くても動きますが、かなり遅くなります。** NVIDIA製の GPU をおすすめします。
+**AMD Radeon、Intel の内蔵GPU、GTX 10 シリーズ以前では使えません。**
 
-| 使うもの | 約7秒の動画の切り抜き | ダウンロード | 空き容量（準備中 → 準備後） |
-|---|---|---|---|
-| NVIDIA製 GPU（GTX 16 / RTX 20 以降、ドライバー 580 以降） | 約50秒 | 約3.6GB | 約9GB → 約5GB |
-| それ以外（AMD、Intel、GTX 10 以前、GPU なし） | 15分以上 | 約1.9GB | 約5GB → 約3GB |
-
-時間は RTX 5070 Ti と Core Ultra 7 265K での目安です（GPU なしは見積もり）。動作を確かめたのは Windows 11 の1台だけです。AviUtl2 は SSD に置くのがおすすめです。
+速さの目安は、RTX 5070 Ti で約7秒の動画が約50秒です。動作を確かめたのは Windows 11、RTX 5070 Ti の1台だけです。AviUtl2 は SSD に置くのがおすすめです。
 
 ## 導入
 
-1. [Releases](https://github.com/10ri3N/SentakuKirinuki/releases) から `SentakuKirinuki_v2.4.1.zip` をダウンロードし、展開します
+1. [Releases](https://github.com/10ri3N/SentakuKirinuki/releases) から `SentakuKirinuki_v2.4.2.zip` をダウンロードし、展開します
 2. 中の `Script` と `Plugin` フォルダを `C:\ProgramData\aviutl2` に入れます
 3. AviUtl2 を起動します。確認画面が出たら、配布元を確かめたうえで「信頼して使用する」を選びます
 4. 動画に「選択切り抜き」を付けて選ぶと、初回だけ準備の確認が出ます。「はい」で取り込みが始まり、進み具合は再生ウィンドウに出ます

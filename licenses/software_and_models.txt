@@ -7,9 +7,9 @@
   uv 0.14.0                          MIT / Apache-2.0   https://github.com/astral-sh/uv
   Python 3.13                        PSF License        https://github.com/astral-sh/python-build-standalone
   PyTorch 2.9.1 / torchvision 0.24.1 BSD-3-Clause       https://pytorch.org
-    (GPU 用には NVIDIA CUDA のライブラリが含まれ、NVIDIA の使用許諾が適用されます)
+    (NVIDIA CUDA のライブラリが含まれ、NVIDIA の使用許諾が適用されます)
   Transformers                       Apache-2.0         https://github.com/huggingface/transformers
-  OpenCV、PyAV、NumPy、FastAPI など  一覧は requirements_gpu.txt / requirements_cpu.txt。
+  OpenCV、PyAV、NumPy、FastAPI など  一覧は requirements_gpu.txt。
     それぞれのライセンスは、取り込み後の env\venv\Lib\site-packages の各 dist-info にあります
   SAM 2.1 Hiera Large (Meta)         Apache-2.0         https://huggingface.co/facebook/sam2.1-hiera-large
   Grounding DINO tiny (IDEA-Research) Apache-2.0        https://huggingface.co/IDEA-Research/grounding-dino-tiny

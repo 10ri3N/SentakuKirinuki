@@ -189,7 +189,7 @@ static bool setup_tick() { // 動かすための部品がそろっていれば t
     static bool was = false; if (!g_want) { was = false; return false; } if (!was) { was = true; if (state > 2) state = 0; } // 「プレビューで選ぶ」を入れ直したら、もう一度尋ねる
     if (state == 0) {
         state = 1; set_note(L"初回の準備が要ります");
-        int r = MessageBoxW(host_wnd(), L"「選択切り抜き」を使うには、初回だけ準備が要ります。\n\n・Python とAIを、公式の配布元から取り込みます\n・ダウンロードは約3.6GB、空き容量は約9GB (NVIDIA製GPUが無いPCでは約1.9GBと約5GB)\n・取り込み先は SelectCutout フォルダの中だけです\n\n準備の間も、編集は続けられます。始めますか？", kTitle, MB_YESNO | MB_ICONINFORMATION);
+        int r = MessageBoxW(host_wnd(), L"「選択切り抜き」を使うには、初回だけ準備が要ります。\n\n・NVIDIA製GPU（GTX 16 / RTX 20 以降）が必要です\n・Python とAIを、公式の配布元から取り込みます\n・ダウンロードは約3.6GB、空き容量は約9GB\n・取り込み先は SelectCutout フォルダの中だけです\n\n準備の間も、編集は続けられます。始めますか？", kTitle, MB_YESNO | MB_ICONINFORMATION);
         if (r != IDYES) { state = 3; return false; }
         CreateDirectoryW((g_dir + L"cache").c_str(), nullptr); DeleteFileW((g_dir + L"cache\\setup.txt").c_str());
         wchar_t sys[MAX_PATH]; GetSystemDirectoryW(sys, MAX_PATH);
@@ -207,7 +207,7 @@ static bool setup_tick() { // 動かすための部品がそろっていれば t
         state = 4; return false;
     }
     if (state == 3) set_note(L"初回の準備が要ります。設定の「プレビューで選ぶ」を入れ直すと始められます");
-    else { std::wstring t = wide(readall(g_dir + L"cache\\setup.txt")); if (t.empty() || t.compare(0, 6, L"初回の準備: ", 6) == 0) t = L"準備できませんでした"; set_note(t + L"。「プレビューで選ぶ」を入れ直すと、続きから始めます"); }
+    else { std::wstring t = wide(readall(g_dir + L"cache\\setup.txt")); if (t.empty() || t.compare(0, 6, L"初回の準備: ", 6) == 0) t = L"準備できませんでした"; set_note(t.compare(0, 5, L"このPCで") == 0 ? t : t + L"。「プレビューで選ぶ」を入れ直すと、続きから始めます"); }
     return false;
 }
 static void server_tick() { // 動いていれば画面をつなぎ、動いていなければ起動する
@@ -329,7 +329,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
 
 // ---------------------------------------------------------------- プラグインの登録
 #define EXPORT extern "C" __declspec(dllexport)
-static COMMON_PLUGIN_TABLE g_table = { kTitle, L"選択切り抜き v2.4.1" };
+static COMMON_PLUGIN_TABLE g_table = { kTitle, L"選択切り抜き v2.4.2" };
 EXPORT COMMON_PLUGIN_TABLE* GetCommonPluginTable() { return &g_table; }
 EXPORT DWORD RequiredVersion() { return 2012300; }
 EXPORT void RegisterPlugin(HOST_APP_TABLE* host) {

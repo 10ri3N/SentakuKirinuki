@@ -606,6 +606,8 @@ class AI:
 
     @classmethod
     def get(cls):
+        if cls.error:
+            raise HTTPException(503, "AI を使えません: " + cls.error)
         if not cls.inst:
             raise HTTPException(503, "AI を準備中です。少し待ってからもう一度お試しください。")
         return cls.inst

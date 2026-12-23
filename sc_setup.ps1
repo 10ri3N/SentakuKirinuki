@@ -1,6 +1,5 @@
 ﻿# 選択切り抜き: 初回の準備。Python・部品・AIモデルを公式の配布元から、このフォルダの中だけに取り込む (パネルが見えない窓で動かす)
 # 途中で止めても、次は続きから始まる。取り込み先は env と model と dino。PC のほかの場所や設定は変えない
-param([switch]$Cpu)
 $ErrorActionPreference = 'Stop'
 $D = Split-Path -Parent $MyInvocation.MyCommand.Path
 $E = Join-Path $D 'env'; $C = Join-Path $D 'cache'; $T = Join-Path $E 'tmp'
@@ -42,15 +41,19 @@ function Get-Part([string]$url, [string]$to, [double]$size, [string]$hash, [stri
 try {
     Write-Log '準備を始めます'; Show-Step '初回の準備を始めています'
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-    $smi = "$env:SystemRoot\System32\nvidia-smi.exe"; $gpu = -not $Cpu -and (Test-Path $smi)
-    if ($gpu) { # GTX 16 / RTX 20 より前の世代は、GPU 用の部品が対応していない
-        $q = @(& $smi --query-gpu=compute_cap,driver_version --format=csv,noheader); $gpu = $false; Write-Log ('GPU: ' + ($q -join ' / '))
-        foreach ($l in $q) { if ($l -match '^\s*(\d+\.\d+)\s*,\s*(\d+)') {
-            if ([double]::Parse($Matches[1], [Globalization.CultureInfo]::InvariantCulture) -ge 7.5) {
-                if ([int]$Matches[2] -lt 580) { throw 'NVIDIA のドライバーが古いため、使えません。580 以降に更新してください' }
-                $gpu = $true } } }
+    # GPU 用の部品は、NVIDIA の GTX 16 / RTX 20 以降だけが対象。使えない PC では、何も取り込まずに知らせる
+    $smi = "$env:SystemRoot\System32\nvidia-smi.exe"; $gpu = $false; $old = $false; $q = @()
+    if (Test-Path $smi) { $q = @(& $smi --query-gpu=compute_cap,driver_version --format=csv,noheader) }
+    Write-Log ('GPU: ' + ($q -join ' / '))
+    foreach ($l in $q) {
+        if ($l -match '^\s*(\d+\.\d+)\s*,\s*(\d+)' -and [double]::Parse($Matches[1], [Globalization.CultureInfo]::InvariantCulture) -ge 7.5) {
+            if ([int]$Matches[2] -ge 580) { $gpu = $true } else { $old = $true } }
     }
-    $need = 5; if ($gpu) { $need = 9 }
+    if (-not $gpu) {
+        if ($old) { throw 'NVIDIA のドライバーが古いため、使えません。580 以降に更新してください' }
+        Show-Step 'このPCでは使えません。NVIDIA製GPU（GTX 16 / RTX 20 以降）が必要です'; Write-Log '対象の GPU がありません'; exit 2
+    }
+    $need = 9
     $have = (Get-Size $E) + (Get-Size "$D\model") + (Get-Size "$D\dino")
     $free = (New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($D))).AvailableFreeSpace
     if (($free + $have) / 1GB -lt $need) { throw ('空き容量が足りません。{0} に約{1}GB の空きが要ります' -f [IO.Path]::GetPathRoot($D), $need) }
@@ -68,7 +71,7 @@ try {
         $z = Invoke-Tool $uv "venv --allow-existing --python 3.13 `"$E\venv`"" { Show-Step '初回の準備: Python を取り込んでいます' }
         if ($z -ne 0) { throw 'Python を取り込めません。ネットの接続を確かめてください' }
     }
-    $req = 'requirements_cpu.txt'; $size = 110859971; if ($gpu) { $req = 'requirements_gpu.txt'; $size = 1862084212 }
+    $req = 'requirements_gpu.txt'; $size = 1862084212
     $list = [IO.File]::ReadAllText("$D\$req")      # いちばん大きい部品は、続きから取り込めるように別に取り込む
     if ($list -notmatch '(?m)^torch @ (\S+/([^/\s]+\.whl))#sha256=([0-9a-f]+)') { throw "$($req)を読めません" }
     $url = $Matches[1]; $hash = $Matches[3]; $whl = Join-Path $T ([Uri]::UnescapeDataString($Matches[2])); $line = $Matches[0]
