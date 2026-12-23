@@ -3,7 +3,7 @@
 
 パネルが起動し、画面 (sc_ui.html) を出す。cache/server.txt に、つなぎ先の番号を書く。
 結果は work/<動画と番号>/<作業>/out_<版>/ に置き、list.txt の版を書き換える。描き直しはパネルが頼む。
-AviUtl2 が終了するか、10 分使わないと自分で終わる。
+AviUtl2 が終了するか、1 分使わないと自分で終わり、GPU のメモリを空ける。
 """
 import argparse, ctypes, glob, json, os, re, shutil, socket, struct, sys, threading, time, traceback, uuid, zlib
 from ctypes import wintypes as W
@@ -16,7 +16,7 @@ import sc_ai, sc_find, sc_place
 from sc_ai import HERE, TW, TH
 
 CACHE, WORK = os.path.join(HERE, "cache"), os.path.join(HERE, "work")
-IDLE = 600                      # 使わないままこの秒数たったら終わる
+IDLE = 60                       # 使わないままこの秒数たったら終わる
 MAX_FRAMES = 12000              # 一度に扱うコマ数の上限
 FRAMES_LIMIT = 10 << 30         # 作業用の画 (作り直せる) を消し始める容量
 COLORS = [(64, 156, 255), (255, 170, 60), (90, 220, 140), (230, 90, 200), (240, 230, 80), (120, 220, 255)]
@@ -640,6 +640,8 @@ class Job:
             st = self.state = {"kind": kind, "running": True, "progress": 0, "label": "準備中", "error": None, "project": project}
 
         def prog(f, label):
+            if self.stop.is_set():
+                raise InterruptedError
             st["progress"], st["label"] = float(f), label
 
         def run():
@@ -745,7 +747,10 @@ def open_project(r: dict):
             raise HTTPException(425, "オブジェクトの画を待っています。")
     elif not re.fullmatch(r"[0-9a-z_]+", r["key"]) or not os.path.exists(r["file"]):
         raise HTTPException(404, "素材の動画が見つかりません。")
-    if JOB.state["running"]:
+    if JOB.state["running"]:               # 切り抜いている最中の作業は、そのまま開ける
+        q = PROJECTS.get(JOB.state["project"])
+        if JOB.state["kind"] != "open" and q and q.meta and os.path.basename(os.path.dirname(q.root)) == r["key"] and q.covers(r):
+            return {"id": q.id, "busy": False}
         raise HTTPException(409, "ほかの処理が終わるのを待っています。")
     p = find_project(r)
     p = PROJECTS.setdefault(p.id, p)

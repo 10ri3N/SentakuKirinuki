@@ -13,7 +13,7 @@
 #include "sdk/plugin2.h"
 
 static const wchar_t kTitle[] = L"選択切り抜き", kEffect[] = L"選択切り抜き", kMovie[] = L"動画ファイル", kEdit[] = L"プレビューで選ぶ";
-enum { WM_REFRESH = WM_APP + 1, WM_SEEK, WM_REDRAW, WM_DONE, WM_REBUILD, WM_MARK, WM_PLACE, WM_HIDE, WM_AGAIN, TIMER = 1, T_MARK, T_COVER, T_RING, T_LAYOUT };
+enum { WM_REFRESH = WM_APP + 1, WM_SEEK, WM_REDRAW, WM_DONE, WM_REBUILD, WM_MARK, WM_PLACE, WM_HIDE, WM_AGAIN, WM_BADGE, TIMER = 1, T_MARK, T_COVER, T_RING, T_LAYOUT };
 static HINSTANCE g_inst; static HWND g_hwnd; static EDIT_HANDLE* g_edit;
 static std::atomic<bool> g_posted{ false };
 static WvController* g_ctl; static WvView* g_view; static bool g_making, g_failed, g_want; // g_want: 選ばれていて、「プレビューで選ぶ」が入っている
@@ -99,18 +99,20 @@ static uint64_t ring() { // 重ねた所のすぐ外側の画。ここが変わ�
     return v | 1;
 }
 static void cover_off() { KillTimer(g_hwnd, T_COVER); if (g_cover) { DestroyWindow(g_cover); g_cover = nullptr; } }
+static HWND g_badge;
 static void cover_on() { // 目印を描いている間は、直前の画で本体を覆い、ちらつきを見せない
     if (g_cover) return; HWND t = host_wnd(); if (!t || IsIconic(t)) return; Shot s(t); if (!s.px) return;
     g_cover = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, L"Static", nullptr, WS_POPUP, 0, 0, s.w, s.h, t, nullptr, g_inst, nullptr); if (!g_cover) return;
     POINT p{ 0, 0 }, z{ 0, 0 }; ClientToScreen(t, &p); SIZE n{ s.w, s.h }; BLENDFUNCTION b{ AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
     UpdateLayeredWindow(g_cover, nullptr, &p, &n, s.dc, &z, 0, &b, ULW_ALPHA); ShowWindow(g_cover, SW_SHOWNOACTIVATE); GdiFlush();
 }
-static void over_show(bool on) { if (g_over && on != (IsWindowVisible(g_over) != 0)) { ShowWindow(g_over, on ? SW_SHOWNOACTIVATE : SW_HIDE); if (g_octl) g_octl->put_IsVisible(on); } }
+static void over_show(bool on) { if (on && g_badge) ShowWindow(g_badge, SW_HIDE); if (g_hwnd) PostMessageW(g_hwnd, WM_BADGE, 0, 0); if (g_over && on != (IsWindowVisible(g_over) != 0)) { ShowWindow(g_over, on ? SW_SHOWNOACTIVATE : SW_HIDE); if (g_octl) g_octl->put_IsVisible(on); } }
 static void send(const std::wstring& json);
 static void mark_end() { if (!g_marking) return; g_marking = false; KillTimer(g_hwnd, T_MARK); DeleteFileW((g_dir + L"cache\\mark.txt").c_str()); redraw_host(); SetTimer(g_hwnd, T_COVER, 180, nullptr); }
 static void mark_begin() { // 目印を描かせる。操作の途中なら、手が離れるまで待つ
     if (!host_ready() || g_edit->get_edit_state() != EDIT_HANDLE::EDIT_STATE_EDIT || g_eff.empty()) { send(L"{\"type\":\"marked\",\"ok\":0}"); return; }
     if ((GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON) | GetAsyncKeyState(VK_MBUTTON)) & 0x8000) { SetTimer(g_hwnd, T_LAYOUT + 1, 60, nullptr); return; }
+    if (g_badge) ShowWindow(g_badge, SW_HIDE);
     cover_on(); KillTimer(g_hwnd, T_COVER); over_show(false); g_overOn = false;
     writeall(g_dir + L"cache\\mark.txt", g_eff + "\n" + utf8(g_markPath) + "\n"); g_marking = true; SetTimer(g_hwnd, T_MARK, 3000, nullptr); redraw_host();
     send(L"{\"type\":\"marked\",\"ok\":1}");
@@ -168,6 +170,51 @@ static void refresh(bool force = false) {
     }
     if (g_view && (force || j != g_last)) { g_last = j; send(j); }
     if (g_want) server_tick();
+}
+
+// ---------------------------------------------------------------- 裏で切り抜いている間の表示
+// 選ぶ画面が出ていない間も、動いていることが分かるように、再生ウィンドウの左上に進み具合と「中止」を出す
+static std::wstring g_job; static std::string g_jobFile; static int g_jobScene; static DWORD g_gone, g_scan;
+static int scene_now() { EDIT_INFO i{}; g_edit->get_edit_info(&i, sizeof(i)); return i.scene_id; }
+static void badge_update() {
+    bool on = !g_job.empty() && !g_overOn && !g_marking && g_rect.right > g_rect.left && host_ready() && g_edit->get_edit_state() != EDIT_HANDLE::EDIT_STATE_SAVE;
+    if (!on) { if (g_badge && IsWindowVisible(g_badge)) ShowWindow(g_badge, SW_HIDE); return; }
+    HWND t = host_wnd(); UINT dpi = GetDpiForWindow(t); int w = MulDiv(236, dpi, 96), h = MulDiv(28, dpi, 96), m = MulDiv(8, dpi, 96); RECT c; GetClientRect(t, &c);
+    if (!g_badge) g_badge = CreateWindowExW(WS_EX_NOACTIVATE, L"SelectCutoutPanel", nullptr, WS_CHILD | WS_CLIPSIBLINGS, 0, 0, w, h, t, nullptr, g_inst, nullptr); if (!g_badge) return;
+    int x = std::max(0L, std::min(g_rect.left + m, c.right - w)), y = std::max(0L, std::min(g_rect.top + m, c.bottom - h)); static int px, py; bool vis = IsWindowVisible(g_badge) != 0;
+    if (!vis || x != px || y != py) { px = x; py = y; SetWindowPos(g_badge, HWND_TOP, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW); }
+    static std::wstring last; if (!vis || last != g_job) { last = g_job; InvalidateRect(g_badge, nullptr, FALSE); }
+}
+static RECT badge_button(HWND h) { RECT r; GetClientRect(h, &r); r.left = r.right - MulDiv(52, GetDpiForWindow(h), 96); InflateRect(&r, -3, -3); return r; }
+static LRESULT badge_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_PAINT) {
+        PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps); RECT r, b = badge_button(h); GetClientRect(h, &r); UINT dpi = GetDpiForWindow(h);
+        HBRUSH bg = CreateSolidBrush(RGB(0x15, 0x17, 0x1b)), bt = CreateSolidBrush(RGB(0x3a, 0x3f, 0x48)); FillRect(dc, &r, bg); FillRect(dc, &b, bt); DeleteObject(bg); DeleteObject(bt);
+        HFONT f = CreateFontW(-MulDiv(13, dpi, 96), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Yu Gothic UI"); HGDIOBJ o = SelectObject(dc, f); SetBkMode(dc, TRANSPARENT); SetTextColor(dc, RGB(0xe8, 0xea, 0xee));
+        std::wstring t = L"裏で切り抜き中　" + g_job; r.left += MulDiv(10, dpi, 96); DrawTextW(dc, t.c_str(), -1, &r, DT_SINGLELINE | DT_VCENTER); DrawTextW(dc, L"中止", -1, &b, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+        SelectObject(dc, o); DeleteObject(f); EndPaint(h, &ps); return 0;
+    }
+    if (m == WM_ERASEBKGND) return 1; if (m == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
+    if (m == WM_SETCURSOR) { SetCursor(LoadCursorW(nullptr, IDC_ARROW)); return 1; }
+    if (m == WM_LBUTTONUP) { POINT p{ (short)LOWORD(l), (short)HIWORD(l) }; RECT b = badge_button(h); if (PtInRect(&b, p)) send(L"{\"type\":\"halt\"}"); return 0; }
+    return DefWindowProcW(h, m, w, l);
+}
+static bool still_used() { // 切り抜いている動画に「選択切り抜き」が付いたオブジェクトが、今のシーンにまだあるか
+    struct S { int layers; bool found; } s{ 0, false }; EDIT_INFO i{}; g_edit->get_edit_info(&i, sizeof(i)); s.layers = i.layer_max;
+    if (!g_edit->call_read_section_param(&s, [](void* q, EDIT_SECTION* e) {
+        S& s = *(S*)q;
+        for (int l = 0; l <= s.layers; l++) for (int f = 0;;) {
+            OBJECT_HANDLE o = e->find_object(l, f); if (!o) break; int end = e->get_object_layer_frame(o).end; if (end < f) break; f = end + 1;
+            if (!e->find_effect(o, kEffect)) continue; EFFECT_HANDLE m = e->find_effect(o, kMovie); LPCSTR p = m ? e->get_effect_item_value(m, L"ファイル") : nullptr;
+            if (g_jobFile.empty() ? !m : p && g_jobFile == p) { s.found = true; return; }
+        } })) return true; // 調べられない間は、あるものとする
+    return s.found;
+}
+static void job_tick() { // フィルタやオブジェクトが消されていたら、裏の処理を止める。切り取って貼り直す間は待つ
+    badge_update(); if (g_job.empty() || !host_ready() || g_edit->get_edit_state() != EDIT_HANDLE::EDIT_STATE_EDIT) { g_gone = 0; return; }
+    DWORD t = GetTickCount(); if (t - g_scan < 500) return; g_scan = t;
+    if (scene_now() != g_jobScene || still_used()) { g_gone = 0; return; }
+    if (!g_gone) g_gone = t ? t : 1; else if (t - g_gone > 1500) { g_gone = 0; send(L"{\"type\":\"halt\"}"); }
 }
 
 // ---------------------------------------------------------------- 常駐プログラム
@@ -234,6 +281,7 @@ static HRESULT on_message(WvView*, WvMessageArgs* a) {
     else if (m == L"start") { g_port = 0; }
     else if (m == L"done") PostMessageW(g_hwnd, WM_DONE, 0, 0);
     else if (m.compare(0, 5, L"note:") == 0) set_note(m.substr(5));
+    else if (m.compare(0, 4, L"job:") == 0) { size_t k = m.find(L'|'); bool was = !g_job.empty(); g_job = m.substr(4, k == std::wstring::npos ? k : k - 4); g_jobFile = k == std::wstring::npos ? "" : utf8(m.substr(k + 1)); if (!was && !g_job.empty() && host_ready()) { g_jobScene = scene_now(); g_gone = 0; } PostMessageW(g_hwnd, WM_BADGE, 0, 0); }
     else if (m == L"redraw") PostMessageW(g_hwnd, WM_REDRAW, 0, 0);
     else if (m.compare(0, 5, L"mark:") == 0) { g_markPath = m.substr(5); PostMessageW(g_hwnd, WM_MARK, 0, 0); }
     else if (m.compare(0, 6, L"place:") == 0) { RECT r{}; if (swscanf_s(m.c_str() + 6, L"%ld,%ld,%ld,%ld", &r.left, &r.top, &r.right, &r.bottom) == 4 && r.right > r.left && r.bottom > r.top) { g_rect = r; PostMessageW(g_hwnd, WM_PLACE, 0, 0); } }
@@ -284,6 +332,7 @@ static void make_view() {
     h->Release();
 }
 static void close_view() {
+    g_job.clear(); if (g_badge) { HWND b = g_badge; g_badge = nullptr; DestroyWindow(b); }
     mark_end(); cover_off(); g_overOn = false; if (g_octl) g_octl->Close(); if (g_oview) { g_oview->Release(); g_oview = nullptr; } if (g_octl) { g_octl->Release(); g_octl = nullptr; } g_oport = 0;
     if (g_over) { HWND o = g_over; g_over = nullptr; DestroyWindow(o); } if (g_env) { g_env->Release(); g_env = nullptr; }
     if (g_ctl) g_ctl->Close(); if (g_view) { g_view->Release(); g_view = nullptr; } if (g_ctl) { g_ctl->Release(); g_ctl = nullptr; } g_last.clear(); g_port = 0; }
@@ -303,11 +352,13 @@ static void seek_host() {
 }
 
 static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (h == g_badge && g_badge) return badge_proc(h, m, w, l);
     if (h != g_hwnd) return DefWindowProcW(h, m, w, l); // 重ねる窓は、画面の入れ物になるだけ
     switch (m) {
     case WM_REFRESH: if (!w) g_posted = false; refresh(w != 0); return 0;
     case WM_SEEK: seek_host(); return 0;
     case WM_REDRAW: redraw_host(); return 0;
+    case WM_BADGE: badge_update(); return 0;
     case WM_DONE: edit_off(); return 0;
     case WM_REBUILD: close_view(); return 0;
     case WM_MARK: mark_begin(); return 0;
@@ -318,6 +369,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (w == T_MARK) { mark_end(); return 0; } if (w == T_COVER) { cover_off(); return 0; } if (w == T_LAYOUT) { layout_check(); return 0; }
         if (w == T_LAYOUT + 1) { KillTimer(h, w); mark_begin(); return 0; } if (w == T_RING) { KillTimer(h, w); if (g_overOn && !g_marking) g_known = g_ring = ring(); return 0; }
         static bool first = true; if (!host_ready()) return 0; if (first) { first = false; refresh(); }
+        job_tick();
         if (setup_tick() && g_want) { if (!g_ctl) make_view(); else make_overlay(); server_tick();
             static LONG cw, ch; RECT a{}; GetClientRect(host_wnd(), &a); if (cw != a.right || ch != a.bottom) { cw = a.right; ch = a.bottom; refresh(); } }
         return 0;
@@ -329,7 +381,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
 
 // ---------------------------------------------------------------- プラグインの登録
 #define EXPORT extern "C" __declspec(dllexport)
-static COMMON_PLUGIN_TABLE g_table = { kTitle, L"選択切り抜き v2.4.2" };
+static COMMON_PLUGIN_TABLE g_table = { kTitle, L"選択切り抜き v2.4.3" };
 EXPORT COMMON_PLUGIN_TABLE* GetCommonPluginTable() { return &g_table; }
 EXPORT DWORD RequiredVersion() { return 2012300; }
 EXPORT void RegisterPlugin(HOST_APP_TABLE* host) {

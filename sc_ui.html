@@ -33,27 +33,31 @@ function autoTrack() {
 }
 async function yieldJob() {                      // 自動の追い直し中に次の操作をしたら、そちらを優先する
   clearTimeout(autoT); if (!autoRun) return; await post("/api/job/cancel");
-  for (let k = 0; k < 200 && (await api("/api/status")).job.running; k++) await sleep(50);
+  for (let k = 0; k < 1200 && (await api("/api/status")).job.running; k++) await sleep(50);
 }
-let closing = false;                             // 追跡が終わったら「プレビューで選ぶ」を切る
+let told = "", closing = false;                             // 追跡が終わったら「プレビューで選ぶ」を切る
+const fileOf = {}, tellJob = (t, id) => tell("job:" + (told = t) + (t ? "|" + (fileOf[id] || "") : ""));      // 選ぶ画面が出ていない間は、パネルが進み具合と中止ボタンを出す
 function followJob() {
-  jobOn = true; jobText = "0%"; seen = []; draw(); const id = P.id;
+  jobOn = true; jobText = "0%"; seen = []; draw(); const id = P.id; tellJob("0%", id);
   waitJob(async st => {
-    jobOn = false; jobText = ""; const auto = autoRun; autoRun = false; if (!st.error) tell("redraw");
+    tellJob(""); jobOn = false; jobText = ""; const auto = autoRun; autoRun = false; if (!st.error) tell("redraw");
     if (st.error) { closing = false; lastError = st.error; if (!auto) flash(st.error) } else { dirty = false; if (closing) { closing = false; tell("done") } }
     if (!P || P.id !== id) return; P = await api("/api/project/" + id); loadFrame();
-  }, st => { const t = Math.round(st.progress * 100) + "%", at = v => v.some(([a, b]) => cur >= a && cur <= b), fresh = st.seen && at(st.seen) && !at(seen); if (st.seen) seen = st.seen; if (fresh) loadFrame(); else if (t !== jobText) { jobText = t; draw() } jobText = t });
+  }, st => { const t = Math.round(st.progress * 100) + "%", at = v => v.some(([a, b]) => cur >= a && cur <= b), fresh = st.seen && at(st.seen) && !at(seen); if (st.seen) seen = st.seen; if (fresh) loadFrame(); else if (t !== jobText) { jobText = t; draw() } if (t !== told) tellJob(t, id); jobText = t });
 }
 async function track() { if (!P || jobOn) return; clearTimeout(autoT); try { await post(`/api/project/${P.id}/track`, { fine: true }); followJob() } catch (e) { autoRun = closing = false; lastError = e.message; flash(e.message) } }
 function finish() {                              // 完了: 追っていない所が残っていれば、追ってから閉じる
   if (!P) return; if (jobOn) { closing = true; return draw() }
   if (P.objects.some(o => o.keys.length && o.segs.length && (dirty || P.old || !o.tracked || o.missing))) { closing = true; track() } else tell("done");
 }
+async function halt() {                          // 裏の処理を止める（フィルタが消えた、中止が押された）
+  clearTimeout(autoT); closing = false; await post("/api/job/cancel");
+}
 async function wipe() {                          // 選んだ内容と反映した結果を消し、元の映像に戻す
   clearTimeout(autoT); clearInterval(jobTimer); jobTimer = null; const id = P.id;
-  await post("/api/job/cancel"); for (let k = 0; k < 200 && (await api("/api/status")).job.running; k++) await sleep(50);
+  await post("/api/job/cancel"); for (let k = 0; k < 1200 && (await api("/api/status")).job.running; k++) await sleep(50);
   const r = await post(`/api/project/${id}/reset`); clearTimeout(autoT);
-  closing = autoRun = jobOn = dirty = busy = false; jobText = lastError = ""; seen = []; tell("redraw"); if (P && P.id === id) { P = r; objId = null; loadFrame() }
+  closing = autoRun = jobOn = dirty = busy = false; jobText = lastError = ""; seen = []; tellJob(""); tell("redraw"); if (P && P.id === id) { P = r; objId = null; loadFrame() }
 }
 async function cancel() { try { await wipe(); tell("done") } catch (e) { flash(e.message) } }      // 切り抜きをやめる
 
@@ -153,24 +157,29 @@ async function openFocused(no) {
       }
       if (no !== opening) return;
       if (!P || P.id !== r.id || r.busy) { P = await api("/api/project/" + r.id); ticks = P.ticks; objId = P.objects.length ? P.objects[0].id : null; bust0 = Date.now(); dirty = busy = false; cur = 0 }
-      linked = true; if (P.old) autoTrack(); if (!m.raw) cur = frameAt(focused.cur); pvSig = ""; pvSync();
+      fileOf[P.id] = m.raw ? "" : m.file; linked = true; if (P.old) autoTrack(); if (!m.raw) cur = frameAt(focused.cur); pvSig = ""; pvSync();
       const j = (await api("/api/status")).job; if (j.running && j.project === P.id) followJob();
       return;
     } catch (e) {
       if (no !== opening) return;
+      if (/ほかの処理/.test(e.message)) {         // 前の動画の切り抜き中。いつまででも待ち、様子を見せる（中止はパネルのボタンで）
+        try { const j = (await api("/api/status")).job; if (j.running && no === opening) note(`前の切り抜きが終わるのを待っています　${Math.round(j.progress * 100)}%`) } catch (x) { }
+        await sleep(500); continue;
+      }
+      if (e instanceof TypeError && /fetch/i.test(e.message)) { P = null; note("切り抜きの準備をしています"); draw(); return tell("start") }      // 常駐プログラムが終わっていた
       if (/待っています/.test(e.message) && k < 60) { if (k === 4) note(e.message); await sleep(400); continue }
       P = null; lastError = e.message; note(/画を待って/.test(e.message) ? "再生位置を、このオブジェクトの上に動かしてください" : "開けませんでした: " + e.message); draw(); return;
     }
   }
 }
-if (host) host.addEventListener("message", e => { const m = e.data; if (m.type === "focus") onFocus(m); else if (m.type === "stale" && onMarked) onMarked(false); else if (m.type === "marked" && onMarked) onMarked(!!m.ok) });
+if (host) host.addEventListener("message", e => { const m = e.data; if (m.type === "focus") onFocus(m); else if (m.type === "halt") halt().catch(() => { }); else if (m.type === "stale" && onMarked) onMarked(false); else if (m.type === "marked" && onMarked) onMarked(!!m.ok) });
 
 // ---- 常駐プログラムの様子。使っていない間は尋ねず、自分で終われるようにする
 let lost = 0;
 async function poll() {
   if (!editing() && !jobTimer) return;
   try { const st = await api("/api/status"); lost = 0; if (aiReady !== st.model.ready) { aiReady = st.model.ready; draw() } if (st.model.error && lastError !== st.model.error) { lastError = st.model.error; flash("AI の読み込みに失敗: " + st.model.error) } }
-  catch (e) { if (++lost > 3) { P = null; linked = false; pvHide(); draw(); tell("start") } }
+  catch (e) { if (++lost > 3) { clearInterval(jobTimer); jobTimer = null; jobOn = false; tell("job:"); P = null; linked = false; pvHide(); draw(); tell("start") } }
 }
 setInterval(poll, 500); tell("hello");
 </script></body></html>
