@@ -1,0 +1,10 @@
+__pycache__/
+配布/
+cache/
+work/
+env/
+model/
+dino/
+python_path.txt
+panel/build/
+panel/sdk/

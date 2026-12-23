@@ -1,0 +1,123 @@
+--information:選択切り抜き v2.4.1
+--label:切り抜き
+--require:2012300
+--check@edit:プレビューで選ぶ,1
+--track@grow:縁を広げる,-20,20,0,0.1
+--track@soft:縁のぼかし,0,50,0,0.1
+--check@inv:選んだものを消す,0
+--[[pixelshader@sc_thumb:
+Texture2D src : register(t0);
+SamplerState smp : register(s0);
+cbuffer c0 : register(b0) { float tw, th; };
+float4 sc_thumb(float4 pos : SV_Position) : SV_Target {
+    float2 o = floor(pos.xy); float s = 0;
+    [loop] for (int j = 0; j < 20; j++) [loop] for (int i = 0; i < 20; i++) {
+        float3 c = src.SampleLevel(smp, (o + (float2(i, j) + 0.5) / 20) / float2(tw, th), 0).rgb;
+        s += dot(c, float3(0.2126, 0.7152, 0.0722));
+    }
+    s /= 400;
+    return float4(s, s, s, 1);
+}
+]]
+--[[pixelshader@sc_grow:
+Texture2D src : register(t0);
+cbuffer c0 : register(b0) { float w, h, r, neg; };
+float4 sc_grow(float4 pos : SV_Position) : SV_Target {      // 半径 r の円で太らせる (neg=1 なら細らせる)
+    int2 p = int2(pos.xy), e = int2(w, h) - 1; int n = (int)ceil(r); float m = 0;
+    [loop] for (int j = -n; j <= n; j++) [loop] for (int i = -n; i <= n; i++) {
+        float k = saturate(r + 1 - length(float2(i, j)));
+        float v = src.Load(int3(clamp(p + int2(i, j), 0, e), 0)).r;
+        m = max(m, (neg > 0.5 ? 1 - v : v) * k);
+    }
+    m = neg > 0.5 ? 1 - m : m;
+    return float4(m, m, m, 1);
+}
+]]
+--[[pixelshader@sc_blur:
+Texture2D src : register(t0);
+cbuffer c0 : register(b0) { float w, h, r, vert; };
+float4 sc_blur(float4 pos : SV_Position) : SV_Target {
+    int2 p = int2(pos.xy), e = int2(w, h) - 1, d = vert > 0.5 ? int2(0, 1) : int2(1, 0); int n = (int)ceil(r);
+    float s = 0, q = 0, g = max(r * 0.5, 0.3);
+    [loop] for (int i = -n; i <= n; i++) {
+        float k = exp(-0.5 * i * i / (g * g));
+        s += k * src.Load(int3(clamp(p + d * i, 0, e), 0)).r; q += k;
+    }
+    s /= q;
+    return float4(s, s, s, 1);
+}
+]]
+--[[pixelshader@sc_mark:
+Texture2D src : register(t0);
+SamplerState smp : register(s0);
+cbuffer c0 : register(b0) { float w, h; };
+float4 sc_mark(float4 pos : SV_Position) : SV_Target {      // 位置合わせの目印を、画いっぱいに描く
+    return float4(src.SampleLevel(smp, pos.xy / float2(w, h), 0).rgb, 1);
+}
+]]
+--[[pixelshader@sc_warp:
+// ワープ手ブレ補正と同じ動かし方 (ws_warp と揃えること)
+Texture2D src : register(t0);
+SamplerState smp : register(s0);
+cbuffer c0 : register(b0) {
+    float w, h, scale, mesh;
+    float4 h0, h1, h2;          // 逆写像 (w 成分: 縦横比, 格子の横数, 格子の縦数)
+    float4 grid[85];
+};
+float2 node(int i, int j) {
+    int k = j * (int)h1.w + i;
+    float4 v = grid[k >> 1];
+    return (k & 1) ? v.zw : v.xy;
+}
+float2 field(float2 p) {
+    float gw = h1.w, gh = h2.w;
+    float2 f = float2((p.x + 1) * 0.5 * (gw - 1), (p.y / h0.w + 1) * 0.5 * (gh - 1));
+    f = clamp(f, 0, float2(gw, gh) - 1.0001);
+    int2 i = (int2)f; float2 u = f - i;
+    return lerp(lerp(node(i.x, i.y), node(i.x + 1, i.y), u.x), lerp(node(i.x, i.y + 1), node(i.x + 1, i.y + 1), u.x), u.y);
+}
+float4 sc_warp(float4 pos : SV_Position) : SV_Target {
+    float asp = h0.w;
+    float2 q = float2(pos.x / w * 2 - 1, (pos.y / h * 2 - 1) * asp) / scale;
+    float2 r = 0, x = 0;
+    [loop] for (int it = 0; it < 4; it++) {
+        float3 a = float3(q - r, 1);
+        float d = dot(h2.xyz, a);
+        x = float2(dot(h0.xyz, a), dot(h1.xyz, a)) / d;
+        if (mesh < 0.5) break;
+        r = field(x);
+    }
+    float2 p = float2((x.x + 1) * 0.5 * w, (x.y / asp + 1) * 0.5 * h);
+    float2 e = saturate(min(p, float2(w, h) - p) + 0.5);      // 縁をなめらかに切る
+    if (e.x <= 0 || e.y <= 0) return float4(0, 0, 0, 1);
+    return float4((src.SampleLevel(smp, p / float2(w, h), 0) * e.x * e.y).rgb, 1);
+}
+]]
+--[[pixelshader@sc_apply:
+Texture2D src : register(t0);
+Texture2D msk : register(t1);
+SamplerState smp : register(s0);
+cbuffer c0 : register(b0) { float w, h, inv; };
+float4 sc_apply(float4 pos : SV_Position) : SV_Target {
+    float m = saturate(msk.SampleLevel(smp, pos.xy / float2(w, h), 0).r);
+    return src.Load(int3(pos.xy, 0)) * (inv > 0.5 ? 1 - m : m);
+}
+]]
+--[[pixelshader@sc_note:
+Texture2D src : register(t0);
+Texture2D msg : register(t1);
+cbuffer c0 : register(b0) { float w, h, mw, mh; };
+float4 sc_note(float4 pos : SV_Position) : SV_Target {
+    float4 c = src.Load(int3(pos.xy, 0));
+    float2 m = pos.xy - float2(floor((w - mw) * 0.5), floor(h * 0.03));
+    if (pos.y < h * 0.05 + mh) {
+        c = float4(c.rgb * 0.3, max(c.a, 0.7));
+        if (m.x >= 0 && m.y >= 0 && m.x < mw && m.y < mh) { float4 t = msg.Load(int3(m, 0)); c = t + c * (1 - t.a); }
+    }
+    return c;
+}
+]]
+local dir = obj.getinfo("script_path")
+if not package.path:find(dir, 1, true) then package.path = dir .. "?.lua;" .. package.path end
+local function on(v) return v == true or v == 1 end
+require("sc_main").run(obj, { edit = on(edit), grow = grow, soft = soft, inv = on(inv), dir = dir })

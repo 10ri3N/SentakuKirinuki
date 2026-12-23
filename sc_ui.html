@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><title>選択切り抜き</title></head><body>
+<script>
+// 裏方の画面 (人には見えない)。選んだオブジェクトの作業を開き、再生ウィンドウの場所に出す画面 (sc_view.html) と常駐プログラムと AviUtl2 をつなぐ
+const api = async (url, opt = {}) => {
+  const r = await fetch(url, opt);
+  if (!r.ok) { let m = r.statusText; try { m = (await r.json()).detail || m } catch (e) { } throw new Error(m) }
+  return r.status === 204 ? null : r.json();
+};
+const post = (url, body) => api(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+const host = window.chrome && chrome.webview ? chrome.webview : null, tell = m => host && host.postMessage(m), note = t => tell("note:" + t);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let P = null, cur = 0, objId = null;             // 作業、今のコマ、直している対象
+let ticks = [], bust0 = 0, dirty = false;        // dirty: まだ反映していない変更がある
+let drag = false, busy = false, jobText = "", jobOn = false, aiReady = false, brush = 28, lastError = "";
+const obj = () => P.objects.find(o => o.id === objId);
+const edit = async (what, more) => { const b = { do: what, obj: objId, frame: cur, ...more }, id = P.id; await yieldJob(); const r = await post(`/api/project/${id}/edit`, b); if (what !== "object") setTimeout(autoTrack); return r };
+
+// ---- 処理待ち
+let jobTimer = null;
+function waitJob(onDone, onTick) {
+  clearInterval(jobTimer);
+  jobTimer = setInterval(async () => { let st; try { st = (await api("/api/status")).job } catch (e) { return } onTick(st); if (!st.running && jobTimer) { clearInterval(jobTimer); jobTimer = null; onDone(st) } }, 300);
+}
+let autoT = 0, autoRun = false, seen = [];       // 選んだり直したりしたら、手を止めてから自動で全部のコマを追う
+function autoTrack() {
+  clearTimeout(autoT); if (!P) return;
+  autoT = setTimeout(async () => {
+    if (drag || busy) return autoTrack(); if (!P || jobOn) return;
+    if (P.objects.some(o => o.keys.length && o.segs.length)) { autoRun = true; return track() }
+    if (P.objects.length && !P.objects.some(o => o.keys.length)) wipe();      // 全部戻したら、反映した結果も消す
+  }, 700);
+}
+async function yieldJob() {                      // 自動の追い直し中に次の操作をしたら、そちらを優先する
+  clearTimeout(autoT); if (!autoRun) return; await post("/api/job/cancel");
+  for (let k = 0; k < 200 && (await api("/api/status")).job.running; k++) await sleep(50);
+}
+let closing = false;                             // 追跡が終わったら「プレビューで選ぶ」を切る
+function followJob() {
+  jobOn = true; jobText = "0%"; seen = []; draw(); const id = P.id;
+  waitJob(async st => {
+    jobOn = false; jobText = ""; const auto = autoRun; autoRun = false; if (!st.error) tell("redraw");
+    if (st.error) { closing = false; lastError = st.error; if (!auto) flash(st.error) } else { dirty = false; if (closing) { closing = false; tell("done") } }
+    if (!P || P.id !== id) return; P = await api("/api/project/" + id); loadFrame();
+  }, st => { const t = Math.round(st.progress * 100) + "%", at = v => v.some(([a, b]) => cur >= a && cur <= b), fresh = st.seen && at(st.seen) && !at(seen); if (st.seen) seen = st.seen; if (fresh) loadFrame(); else if (t !== jobText) { jobText = t; draw() } jobText = t });
+}
+async function track() { if (!P || jobOn) return; clearTimeout(autoT); try { await post(`/api/project/${P.id}/track`, { fine: true }); followJob() } catch (e) { autoRun = closing = false; lastError = e.message; flash(e.message) } }
+function finish() {                              // 完了: 追っていない所が残っていれば、追ってから閉じる
+  if (!P) return; if (jobOn) { closing = true; return draw() }
+  if (P.objects.some(o => o.keys.length && o.segs.length && (dirty || P.old || !o.tracked || o.missing))) { closing = true; track() } else tell("done");
+}
+async function wipe() {                          // 選んだ内容と反映した結果を消し、元の映像に戻す
+  clearTimeout(autoT); clearInterval(jobTimer); jobTimer = null; const id = P.id;
+  await post("/api/job/cancel"); for (let k = 0; k < 200 && (await api("/api/status")).job.running; k++) await sleep(50);
+  const r = await post(`/api/project/${id}/reset`); clearTimeout(autoT);
+  closing = autoRun = jobOn = dirty = busy = false; jobText = lastError = ""; seen = []; tell("redraw"); if (P && P.id === id) { P = r; objId = null; loadFrame() }
+}
+async function cancel() { try { await wipe(); tell("done") } catch (e) { flash(e.message) } }      // 切り抜きをやめる
+
+// ---- プレビューの画面とのやり取り
+const bc = new BroadcastChannel("selectcutout"), flash = text => bc.postMessage({ t: "flash", text });
+let bust = 0, stateNo = 0, drawnWait = null;
+function draw() {
+  if (!P) return bc.postMessage({ t: "state", on: false });
+  const o = obj();
+  bc.postMessage({ t: "state", on: pvShown || pvSoon, n: ++stateNo, id: P.id, w: P.width, h: P.height, frames: P.frames, fps: P.fps, ver: P.ver, cur, bust, base: bust0, brush, busy, ready: aiReady, job: jobText, jobOn, closing, seen, ok: !jobOn && !dirty && P.objects.some(o => o.keys.length) && P.objects.every(o => !o.keys.length || o.tracked && !o.missing), wear: P.wear,
+    segs: o ? o.segs : [], keys: o ? o.keys : [], any: P.objects.some(o => o.keys.length), made: P.objects.length > 0 || P.ver > 0 && !P.off, undo: !!o && !!o.prompts[cur] && o.prompts[cur].nstrokes > 0, has: !!o && (!!o.prompts[cur] || o.tracked && !o.missing), inside: !o || !o.segs.length && !o.keys.length || o.segs.some(([a, b]) => cur >= a && cur <= b) });
+}
+function loadFrame() { if (!P) return Promise.resolve(); bust = Date.now(); draw(); const n = stateNo; return new Promise(r => { drawnWait = { n, r }; setTimeout(r, 400) }) }   // 描き終わるまで待てる
+async function change(what, more) {
+  busy = true; draw();
+  try { if (objId === null) { P = await edit("object"); objId = P.obj } P = await edit(what, more); dirty = true; lastError = "" } catch (e) { lastError = e.message; flash(e.message) }
+  busy = false; loadFrame();
+}
+let queue = Promise.resolve();                   // 続けて操作しても、順番に片付ける
+const act = {
+  hello() { draw() }, drawn(m) { if (drawnWait && m.n >= drawnWait.n) { drawnWait.r(); drawnWait = null } },
+  down() { clearTimeout(autoT) }, drag(m) { drag = m.on; if (!drag) autoTrack() }, step(m) { seek(cur + m.d) }, seek(m) { seek(m.f) }, track, finish, cancel,
+  pick(m) { return change("pick", { k: m.k, x: m.x, y: m.y, mode: m.mode }) },
+  stroke(m) { return change("roto", { mode: m.minus ? "erase" : "add", size: brush, pts: m.pts }) },
+  undo() { return objId === null ? null : change("undo") },
+  seg(m) { return change("segs", { how: m.how, segs: m.segs, frame: m.f ?? cur }) },
+  size(m) { brush = Math.max(4, Math.min(160, m.v ?? brush * m.k)); draw() },
+};
+bc.onmessage = e => {
+  const m = e.data; if (!m.act || !act[m.act]) return; if (m.act === "hello" || m.act === "drawn") return act[m.act](m); if (!P) return;
+  if (["pick", "stroke", "undo", "seg", "cancel"].includes(m.act)) { const f = cur; queue = queue.then(() => P && (cur === f || m.act === "cancel") && act[m.act](m)).catch(() => { }) } else act[m.act](m);
+};
+
+// ---- 再生ウィンドウの場所に、選ぶ画面を出す
+let pvShown = false, pvSoon = false, pvPlace = null, pvSig = "", pvT = 0, pvBusy = false, onMarked = null, pvFail = 0;
+const editing = () => focused && focused.kind === 2 && focused.edit;
+const pvCan = () => host && P && linked && editing() && focused.in && focused.state === 0;
+function pvHide() { clearTimeout(pvT); pvSig = ""; pvSoon = false; if (pvShown) { pvShown = false; tell("hide") } draw() }
+function pvSync() {                              // 状態に合わせて、重ねる・外す・位置を合わせ直す
+  if (!pvCan()) { if (pvShown || pvSoon) pvHide(); return }
+  const sig = focused.eff + "|" + focused.sig + "|" + P.id; if (sig === pvSig) return;
+  if (pvShown) pvPlace = null; pvSig = sig; pvFail = 0; clearTimeout(pvT); pvT = setTimeout(pvFit, pvShown ? 250 : 60);
+}
+async function pvFit() {
+  if (pvBusy) { pvT = setTimeout(pvFit, 100); return }
+  if (!pvCan()) return;
+  pvBusy = true; const sig = pvSig, wait = m => new Promise(res => { onMarked = res; setTimeout(() => res(false), 5000); tell(m) });
+  if (pvPlace) {                                 // 前に調べた場所がそのままなら、すぐに出す
+    pvSoon = true; await loadFrame(); if (pvSoon && await wait("again")) { pvSoon = false; pvBusy = false; pvShown = true; draw(); if (!pvCan()) pvHide(); return }
+    pvSoon = false; pvPlace = null; if (!pvCan()) { pvBusy = false; return }
+  }
+  let r = null;
+  try {
+    for (const n of [60, 12]) {                  // 小さく映っているときは、大きな目印でもう一度
+      const b = await post("/api/board", { w: P.width, h: P.height, n }); if (!await wait("mark:" + b.path)) break;
+      r = await post("/api/locate", { hwnd: focused.hwnd, w: P.width, h: P.height, n }); if (r.H) break; r = null;
+    }
+  } catch (e) { r = null }
+  onMarked = null; pvBusy = false;
+  if (r && pvCan() && sig === pvSig && r.rect[2] - r.rect[0] > 200 && r.rect[3] - r.rect[1] > 150) {
+    pvPlace = r; pvSoon = true; pvFail = 0; await loadFrame(); if (!pvSoon) return tell("unmark");
+    pvSoon = false; pvShown = true; tell("place:" + r.rect.join()); draw();
+  } else {
+    pvSoon = pvShown = false; tell("unmark"); draw(); if (!pvCan()) return;
+    if (sig !== pvSig) pvT = setTimeout(pvFit, 200); else if (++pvFail < 3) pvT = setTimeout(pvFit, 700);
+    else note(r ? "再生ウィンドウが小さすぎるため、選ぶ画面を出せません。広げてください" : "このオブジェクトが小さすぎるか隠れているため、選ぶ画面を出せません");
+  }
+}
+
+// ---- 選んだオブジェクトを開く
+let seekT = 0, seekAt = 0;
+function seek(f, quiet) {
+  if (!P) return; cur = Math.max(0, Math.min(P.frames - 1, f)); loadFrame(); if (quiet) return;
+  seekAt = performance.now();                    // AviUtl2 のタイムラインも動かす（続けて動かす間は間引く）
+  if (!seekT) seekT = setTimeout(() => { seekT = 0; seekAt = performance.now(); if (P && linked) tell("seek:" + (ticks[cur] + 1e-4).toFixed(6)) }, 90);
+}
+let focused = null, linked = false, openSig = "", openT = 0, opening = 0;
+function onFocus(m) {
+  focused = m;
+  if (!editing()) { linked = false; openSig = ""; clearTimeout(openT); opening++ }
+  else {
+    const sig = m.raw ? `${m.eff}|${m.frame}` : `${m.key}|${m.t0}|${m.t1}`;
+    if (sig !== openSig) { const first = !openSig; openSig = sig; linked = false; clearTimeout(openT); openT = setTimeout(() => openFocused(++opening), first ? 0 : 500) }
+    else if (linked && !m.raw && !drag && performance.now() - seekAt > 500) { const f = frameAt(m.cur); if (f !== cur) seek(f, true) }
+  }
+  pvSync();
+}
+function frameAt(t) { let lo = 0, hi = ticks.length - 1; while (lo < hi) { const k = (lo + hi + 1) >> 1; if (ticks[k] <= t + .001) lo = k; else hi = k - 1 } return lo }
+async function openFocused(no) {
+  const m = focused; if (m.raw) await sleep(P ? 500 : 0);   // 新しい画が書き出されるのを待つ
+  for (let k = 0; no === opening; k++) {
+    try {
+      const r = await post("/api/open", m);
+      if (r.busy) for (let was = -1; ;) {
+        const st = (await api("/api/status")).job; if (!st.running) { if (st.error) throw new Error(st.error); break }
+        const p = Math.floor(st.progress * 5) * 20; if (p !== was) note(`動画を読み込んでいます　${was = p}%`); await sleep(200);
+      }
+      if (no !== opening) return;
+      if (!P || P.id !== r.id || r.busy) { P = await api("/api/project/" + r.id); ticks = P.ticks; objId = P.objects.length ? P.objects[0].id : null; bust0 = Date.now(); dirty = busy = false; cur = 0 }
+      linked = true; if (P.old) autoTrack(); if (!m.raw) cur = frameAt(focused.cur); pvSig = ""; pvSync();
+      const j = (await api("/api/status")).job; if (j.running && j.project === P.id) followJob();
+      return;
+    } catch (e) {
+      if (no !== opening) return;
+      if (/待っています/.test(e.message) && k < 60) { if (k === 4) note(e.message); await sleep(400); continue }
+      P = null; lastError = e.message; note(/画を待って/.test(e.message) ? "再生位置を、このオブジェクトの上に動かしてください" : "開けませんでした: " + e.message); draw(); return;
+    }
+  }
+}
+if (host) host.addEventListener("message", e => { const m = e.data; if (m.type === "focus") onFocus(m); else if (m.type === "stale" && onMarked) onMarked(false); else if (m.type === "marked" && onMarked) onMarked(!!m.ok) });
+
+// ---- 常駐プログラムの様子。使っていない間は尋ねず、自分で終われるようにする
+let lost = 0;
+async function poll() {
+  if (!editing() && !jobTimer) return;
+  try { const st = await api("/api/status"); lost = 0; if (aiReady !== st.model.ready) { aiReady = st.model.ready; draw() } if (st.model.error && lastError !== st.model.error) { lastError = st.model.error; flash("AI の読み込みに失敗: " + st.model.error) } }
+  catch (e) { if (++lost > 3) { P = null; linked = false; pvHide(); draw(); tell("start") } }
+}
+setInterval(poll, 500); tell("hello");
+</script></body></html>

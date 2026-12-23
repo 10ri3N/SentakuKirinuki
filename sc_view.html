@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><title>選択切り抜き 映像</title>
+<style>
+:root{--bg:#15171b;--bg2:#1b1e23;--line:#2b3038;--tx:#e7e9ec;--sub:#a3abb8;--ac:#5aa2ff;--ac2:#2f6fcf;--warn:#ff8a6a;--add:#5adc8c;--del:#ff6e5a}
+*{box-sizing:border-box;margin:0;padding:0}
+html{color-scheme:dark}
+body{position:fixed;inset:0;overflow:hidden;background:var(--bg);color:var(--tx);font:12.5px "Noto Sans JP","Yu Gothic UI","Meiryo",sans-serif;user-select:none;display:grid;grid-template:auto minmax(0,1fr) auto/132px minmax(0,1fr)}
+header{grid-column:1/3;display:flex;align-items:center;gap:10px;padding:8px 10px 8px 16px;border-bottom:1px solid var(--line)}
+#say{flex:1;font-size:15px;font-weight:500;color:#fff;letter-spacing:.03em;line-height:1.4;min-width:0} #say small{font-size:12px;font-weight:400;color:var(--sub);margin-left:14px;letter-spacing:.02em} #say.warn{color:var(--warn)}
+#say i{display:inline-block;width:11px;height:11px;margin-right:9px;border-radius:50%;border:2px solid var(--ac);border-top-color:transparent;animation:r .8s linear infinite;vertical-align:-1px}
+@keyframes r{to{transform:rotate(1turn)}}
+button{font:inherit;color:var(--tx);background:#272c34;border:0;padding:7px 12px;cursor:pointer;white-space:nowrap} button:hover{background:#38404b;color:#fff} button:disabled{opacity:.38;pointer-events:none}
+#end{background:var(--ac2);color:#fff;padding:7px 20px;font-weight:500} #end:hover{background:var(--ac)}
+#tools{display:flex;flex-direction:column;gap:6px;padding:12px 12px;border-right:1px solid var(--line);overflow:auto}
+#tools .big{padding:11px 0;font-size:14px;font-weight:500} #tools .big.on{background:var(--c);color:#0f1114}
+#tools label{color:var(--sub);font-size:11.5px;line-height:1.9;margin-top:4px} #tools input{width:100%;accent-color:var(--ac);display:block} #tools p{color:var(--sub);font-size:11.5px;margin-top:8px}
+.seg3{display:flex;flex-direction:column;gap:1px} .seg3 button{text-align:left;padding:6px 10px;color:var(--sub);background:var(--bg2)} .seg3 button.on{color:#fff;background:#33527c}
+#stage{position:relative;overflow:hidden;background:#0d0f12;min-width:0;min-height:0}
+canvas{position:absolute;left:0;top:0;transform-origin:0 0} #cv.checker{background:repeating-conic-gradient(#3a3f48 0 25%,#2b2f36 0 50%) 0 0/32px 32px}
+#full{position:absolute;right:10px;top:10px;display:none;background:#0f1114e6}
+footer{grid-column:1/3;border-top:1px solid var(--line);padding:9px 12px 10px;display:flex;align-items:center;gap:10px}
+#play{width:84px;padding:9px 0;font-weight:500} #tc{font-variant-numeric:tabular-nums;color:var(--sub);white-space:nowrap;min-width:112px} #tc b{color:#fff;font-weight:500}
+#strip{position:relative;height:30px;flex:1;margin:0 6px;cursor:pointer} #strip div{position:absolute} .rail{left:0;right:0;top:9px;height:12px;background:#272c34;pointer-events:none} .sg{top:9px;height:12px;background:#33527c} .dn{top:9px;height:12px;background:var(--ac);pointer-events:none} .io{top:3px;width:14px;height:24px;margin-left:-7px;cursor:ew-resize} .io::after{content:"";position:absolute;left:5px;width:4px;height:24px;background:#fff} .head{top:0;width:2px;height:30px;margin-left:-1px;background:#ffd65a;pointer-events:none}
+#in,#out{width:12em;padding-left:4px;padding-right:4px;text-align:center}      /* 文が変わっても帯の幅を変えない */
+#tag{position:absolute;display:none;background:#0f1114f2;padding:4px 10px;pointer-events:none;white-space:nowrap}
+#help,#ask{position:absolute;display:none;left:50%;top:50%;transform:translate(-50%,-50%);width:min(600px,94%);max-height:96%;overflow:auto;background:#1b1e23;padding:20px 24px 22px;line-height:1.8;box-shadow:0 0 0 1px var(--line),0 0 0 2000px #0008}
+#ask{width:min(440px,94%)} #ask p{color:#c3c9d3;margin-bottom:16px} #ask div{display:flex;gap:8px;justify-content:flex-end} #ask1{background:#b8402e;color:#fff} #ask1:hover{background:var(--del)}
+#help h2,#ask h2{font-size:15px;font-weight:600;margin-bottom:8px} #help dl{display:grid;grid-template-columns:auto 1fr;gap:5px 16px;margin-bottom:14px} #help dt{color:#fff;font-weight:500;white-space:nowrap} #help dd{color:#c3c9d3}
+@media (max-width:860px){#say small{display:none}#tc{min-width:0}#tc span{display:none}}
+@media (max-width:640px){body{grid-template-columns:92px minmax(0,1fr)}#tools{padding:8px}#say{font-size:13px}#play{width:62px}button{padding:6px 7px;font-size:12px}#help1{display:none}}
+@media (max-height:420px){header{padding:4px 8px 4px 12px}#tools{gap:4px;padding:6px 10px}#tools .big{padding:6px 0;font-size:13px}footer{padding:4px 10px}.seg3 button{padding:3px 8px}#tools p{margin-top:2px}}
+</style></head><body>
+<header><div id="say"></div><button id="help1">使い方</button><button id="quit" title="選んだ内容を消して、元の映像に戻す">切り抜きをやめる</button><button id="end" title="選ぶのを終えて、元の再生ウィンドウに戻る（Esc）">完了</button></header>
+<div id="tools">
+  <button class="big" id="plus" style="--c:var(--add)" title="クリックした物、なぞった所を選ぶ">＋ 足す</button>
+  <button class="big" id="minus" style="--c:var(--del)" title="クリックした物、なぞった所を外す（Alt を押している間も同じ）">− 消す</button>
+  <label>なぞる太さ<input type="range" id="size" min="4" max="160"></label>
+  <button id="undo" title="このコマでした操作を1回戻す（Ctrl+Z）">1回戻す</button>
+  <p>表示</p><div class="seg3"><button data-v="over">選んだ所を青く</button><button data-v="cut">切り抜いた結果</button><button data-v="src">元の映像</button></div>
+</div>
+<div id="stage"><canvas id="cv"></canvas><canvas id="ui"></canvas><div id="tag"></div><button id="full">全体を表示</button></div>
+<footer><button id="play" title="切り抜いた結果を再生する（スペース）">▶ 再生</button><div id="tc"></div>
+  <div id="strip" title="クリックでコマを移動。両端の白い線を動かすと、切り抜く範囲が変わります"></div><button id="in"></button><button id="out"></button></footer>
+<div id="help"><h2>使い方</h2><dl>
+  <dt>1. クリック</dt><dd>切り抜きたいものをクリックします。最初から最後まで自動で切り抜きます。</dd>
+  <dt>2. 確かめる</dt><dd>「▶ 再生」で見ます。</dd>
+  <dt>3. 直す</dt><dd>おかしいコマで止めて、足りない所は「＋ 足す」、余分な所は「− 消す」でなぞります。前後のコマも自動で直ります。</dd>
+  <dt>4. 完了</dt><dd>元の再生ウィンドウに戻ります。また直すときは、右の設定欄の「プレビューで選ぶ」を入れます。</dd>
+  <dt>やめる</dt><dd>「切り抜きをやめる」を押すと、選んだ内容を消して元の映像に戻します。</dd>
+  <dt>一部だけ使う</dt><dd>「ここより前を使わない」「ここより後を使わない」で範囲を決めます。</dd>
+  <dt>細かい所</dt><dd>Ctrl を押しながらホイールで拡大、ホイールのボタンを押しながら動かすと移動します。</dd>
+</dl><button id="help0">閉じる</button></div>
+<div id="ask"><h2>切り抜きをやめますか？</h2><p>選んだ内容と切り抜いた結果を消して、元の映像に戻します。消した内容は戻せません。</p><div><button id="ask0">続ける</button><button id="ask1">消してやめる</button></div></div>
+<script>
+// 再生ウィンドウの場所に出す画面。作業の内容は sc_ui.html が持ち、ここは見せることと受け取ることだけをする
+const $ = s => document.querySelector(s), cv = $("#cv"), ctx = cv.getContext("2d"), ui = $("#ui"), ux = ui.getContext("2d");
+const bc = new BroadcastChannel("selectcutout"), act = (a, o = {}) => bc.postMessage({ act: a, ...o });
+let S = null, H = null, inv = null;            // S: 今の状態、H: 映像の座標 → この画面の座標
+let imgF = null, imgO = null, tok = 0, drag = null, mouse = null, alt = false;
+let things = [], thingsKey = "", finding = false, hot = null, guessAt = null, guessing = false;
+const active = () => S && S.on;
+
+// ---- 置き方
+const mul = (a, b) => [0, 1, 2].flatMap(r => [0, 1, 2].map(c => a[r * 3] * b[c] + a[r * 3 + 1] * b[c + 3] + a[r * 3 + 2] * b[c + 6]));
+function invert(m) { const [a, b, c, d, e, f, g, h, i] = m, A = e * i - f * h, B = f * g - d * i, C = d * h - e * g, t = a * A + b * B + c * C; return [A, c * h - b * i, b * f - c * e, B, a * i - c * g, c * d - a * f, C, b * g - a * h, a * e - b * d].map(v => v / t) }
+const map = (m, x, y) => { const w = m[6] * x + m[7] * y + m[8]; return [(m[0] * x + m[1] * y + m[2]) / w, (m[3] * x + m[4] * y + m[5]) / w] };
+let Z = { k: 1, x: 0, y: 0 };                  // 拡大と移動
+const box = () => $("#stage").getBoundingClientRect();
+function fit() {
+  if (!S || !S.w) return;
+  const q = devicePixelRatio || 1, r = box(), pad = 10, k0 = Math.max(.01, Math.min((r.width - pad * 2) / S.w, (r.height - pad * 2) / S.h)), k = k0 * Z.k;
+  const span = (v, size, room) => size <= room ? (room - size) / 2 : Math.max(room - size - pad, Math.min(pad, v));
+  Z.x = span(Z.x, S.w * k, r.width); Z.y = span(Z.y, S.h * k, r.height); H = [k, 0, Z.x, 0, k, Z.y, 0, 0, 1]; inv = invert(H); $("#full").style.display = Z.k > 1.01 ? "block" : "none";
+  if (cv.width !== S.w || cv.height !== S.h) { cv.width = S.w; cv.height = S.h }
+  cv.style.transform = `matrix(${k},0,0,${k},${Z.x},${Z.y})`;
+  const w = Math.round(r.width * q), h = Math.round(r.height * q); if (ui.width !== w || ui.height !== h) { ui.width = w; ui.height = h } ui.style.width = r.width + "px"; ui.style.height = r.height + "px";
+}
+function zoom(f, x, y) { const p = map(inv, x, y), k = Math.max(1, Math.min(12, Z.k * f)); Z = { k, x: 0, y: 0 }; fit(); const n = H[0]; Z.x = x - p[0] * n; Z.y = y - p[1] * n; fit(); draw() }
+const scale = () => { const [a, b] = [map(H, S.w / 2, S.h / 2), map(H, S.w / 2 + 1, S.h / 2)]; return Math.hypot(b[0] - a[0], b[1] - a[1]) };
+addEventListener("resize", () => { fit(); paint(); draw() });
+
+// ---- 表示
+const loadImg = src => new Promise(r => { const i = new Image(); i.onload = () => r(i); i.onerror = () => r(null); i.src = src });
+let shown = "", look = "over", imgC = null, playing = false;
+async function load() {
+  if (playing) return act("drawn", { n: S.n });
+  const s = S, t = ++tok, u = `/api/project/${s.id}/`;
+  const key = [s.id, s.cur, s.bust, s.base, look].join(); if (key === shown) { paint(); return act("drawn", { n: s.n }) }
+  const [f, o, c] = await Promise.all([loadImg(`${u}frame/${s.cur}?v=${s.base}`), loadImg(`${u}overlay/${s.cur}?t=${s.bust}`), look === "cut" ? loadImg(`${u}cut/${s.cur}?t=${s.bust}`) : null]);
+  if (t !== tok || playing) return;
+  imgF = f; imgO = o; imgC = c; shown = key; paint(); hover(); draw(); act("drawn", { n: s.n });
+}
+function paint() {
+  ctx.clearRect(0, 0, cv.width, cv.height); cv.classList.toggle("checker", look === "cut" || playing); if (playing) return;
+  if (look === "cut") { if (imgC) ctx.drawImage(imgC, 0, 0); return } if (imgF) ctx.drawImage(imgF, 0, 0); if (look === "over" && imgO) ctx.drawImage(imgO, 0, 0);
+}
+function see(v) { look = v; for (const b of document.querySelectorAll(".seg3 button")) b.classList.toggle("on", b.dataset.v === v); if (S && S.id) load() }
+
+// ---- 再生。切り抜いた結果を先読みしながら、実際の速さで見せる
+let at = 0;
+async function play() {
+  if (playing) return stop(); if (!S || !S.any || S.jobOn) return;
+  const id = S.id, last = Math.max(1, S.frames - 1), step = 1000 / S.fps, q = `?w=${Math.min(1280, S.w)}&t=p${S.ver}`, on = S.segs.flatMap(([a, b]) => Array.from({ length: b - a + 1 }, (_, i) => a + i)), n = on.length; if (!n) return;
+  const run = playing = {}, live = () => playing === run && S.id === id, im = new Map(), far = Math.min(n, 90); hot = null; label(""); words(); paint(); draw();
+  let k = Math.max(0, on.findIndex(f => f >= S.cur)); if (k >= n - 1) k = 0;
+  const feed = async () => { while (live()) {
+    let j = -1; for (let d = 0; d < far && j < 0; d++) if (!im.has((k + d) % n)) j = (k + d) % n;
+    if (j < 0) { await new Promise(r => setTimeout(r, 30)); continue }
+    im.set(j, null); im.set(j, await loadImg(`/api/project/${id}/cut/${on[j]}${q}`) || "none");
+    if (im.size > 400) for (const x of im.keys()) if ((x - k + n) % n > far && im.get(x)) { im.delete(x); if (im.size <= 300) break }
+  } };
+  for (let i = 0; i < 5; i++) feed();
+  while (live() && ![...Array(Math.min(n, 8)).keys()].every(d => im.get((k + d) % n))) await new Promise(r => setTimeout(r, 20));
+  for (let due = performance.now(), was = -1; live(); await new Promise(requestAnimationFrame)) {
+    const now = performance.now(); while (now >= due + step && im.get((k + 1) % n)) { k = (k + 1) % n; due += step } if (now > due + step * 2) due = now;      // 用意が間に合わなければ待つ
+    if (k === was) continue; was = k; at = on[k]; clock(at); const g = im.get(k), h = $("#strip .head"); if (h) h.style.left = at / last * 100 + "%";
+    ctx.clearRect(0, 0, cv.width, cv.height); if (g && g !== "none") ctx.drawImage(g, 0, 0, cv.width, cv.height); play.count = (play.count || 0) + 1;
+  }
+}
+function stop() { if (!playing) return; playing = false; shown = ""; words(); act("seek", { f: at }) }
+function clock(f) { $("#tc").innerHTML = `<b>${(f / S.fps).toFixed(2)}秒</b><span>　${f + 1} / ${S.frames}</span>` }
+function trace(polys) { ux.beginPath(); for (const p of polys) { for (let i = 0; i < p.length; i += 2) { const q = map(H, p[i], p[i + 1]); i ? ux.lineTo(...q) : ux.moveTo(...q) } ux.closePath() } }
+const minus = () => alt || erasing;
+let raf = 0; const draw = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; draw2() }) };
+function draw2() {
+  const q = devicePixelRatio || 1; ux.setTransform(q, 0, 0, q, 0, 0); ux.clearRect(0, 0, ui.width, ui.height);
+  if (!active() || !H || playing) return;
+  const pick = !(drag && drag.moved) && look !== "src";
+  if (pick && !S.any && S.inside) for (const t of things) { trace(t.poly); ux.lineWidth = 3; ux.strokeStyle = "#0008"; ux.stroke(); ux.lineWidth = 1.5; ux.strokeStyle = "#fff"; ux.setLineDash([6, 4]); ux.stroke(); ux.setLineDash([]) }
+  if (pick && hot && hot.poly.length) { const c = minus() ? "#ff6e5a" : "#5adc8c"; trace(hot.poly); if (minus() || !mouse || !chosen(...mouse)) { ux.fillStyle = c + "55"; ux.fill("evenodd") } ux.lineWidth = 2.5; ux.strokeStyle = c; ux.stroke() }
+  const r = S.brush * scale() / 2;
+  if (drag && drag.moved) {
+    ux.beginPath(); drag.pts.forEach(([x, y], k) => { const p = map(H, x, y); k ? ux.lineTo(...p) : ux.moveTo(...p) }); if (drag.pts.length === 1) { const p = map(H, ...drag.pts[0]); ux.lineTo(p[0] + .1, p[1]) }
+    ux.strokeStyle = drag.minus ? "rgba(255,110,90,.6)" : "rgba(90,220,140,.6)"; ux.lineWidth = r * 2; ux.lineCap = ux.lineJoin = "round"; ux.stroke(); ux.lineCap = "butt";
+  }
+  if (mouse) {
+    const [x, y] = map(H, ...mouse), c = minus() ? "#ff6e5a" : "#5adc8c";
+    ux.beginPath(); ux.arc(x, y, Math.max(2, r), 0, 7); ux.lineWidth = 2.6; ux.strokeStyle = "#0009"; ux.stroke(); ux.lineWidth = 1.2; ux.strokeStyle = c; ux.stroke();
+    ux.beginPath(); ux.moveTo(x - 5, y); ux.lineTo(x + 5, y); if (!minus()) { ux.moveTo(x, y - 5); ux.lineTo(x, y + 5) } ux.lineWidth = 2; ux.stroke();
+  }
+}
+let flashT = 0, erasing = false;
+function words() {                             // 帯の文とボタン。いつも「今やること」を1つだけ書く
+  if (!S) return; const mv = S.frames > 1;
+  $("#plus").classList.toggle("on", !minus()); $("#minus").classList.toggle("on", minus()); $("#minus").disabled = !S.any; $("#undo").disabled = !S.undo; $("#play").style.display = mv ? "" : "none"; $("#play").disabled = !S.any || S.jobOn; $("#play").textContent = playing ? "■ 止める" : "▶ 再生";
+  for (const [b, t, u] of [["in", "ここより前を使わない", "ここから使う"], ["out", "ここより後を使わない", "ここまで使う"]]) { const e = $("#" + b); e.style.display = mv && S.any ? "" : "none"; e.textContent = S.inside ? t : u }
+  cv.style.cursor = ui.style.cursor = playing ? "default" : "none"; if (flashT) return;
+  let t = "", s = "", warn = false;
+  if (playing) t = "再生しています", s = "おかしいコマがあれば、止めて直せます";
+  else if (S.busy) t = "<i></i>選んでいます";
+  else if (S.closing) t = "<i></i>切り抜いています　" + S.job, s = "終わったら自動で閉じます";
+  else if (minus()) t = "消したい所を、クリックするか、なぞってください", s = S.jobOn ? "裏で切り抜いています　" + S.job : "赤く光った所が消えます";
+  else if (S.jobOn) t = `<i></i>${mv ? "最初から最後まで自動で切り抜いています" : "切り抜いています"}　${S.job}`, s = "待たずに直しても大丈夫です";
+  else if (!S.inside) t = "このコマは使わない範囲です", s = "帯の青い所が、切り抜いて表示される範囲です", warn = true;
+  else if (S.ok) t = mv ? "切り抜きました。「▶ 再生」で確かめてください" : "切り抜きました。よければ「完了」を押してください", s = mv ? "おかしいコマは、止めて「足す」「消す」でなぞると直ります" : "足りない所は「足す」、余分な所は「消す」でなぞります";
+  else if (S.any) t = "<i></i>まもなく切り抜きを始めます";
+  else if (!S.ready) t = "<i></i>AI を準備しています";
+  else if (finding || !thingsKey) t = "<i></i>切り抜けるものを探しています";
+  else if (things.length) t = "切り抜きたいものをクリックしてください", s = "点線で囲んだものが選べます。ほかの物もクリックできます";
+  else t = "切り抜きたいものをクリックするか、なぞってください", s = "映っているコマに動かしてから選んでください";
+  $("#say").className = warn ? "warn" : ""; const h = t + (s ? `<small>${s}</small>` : ""); if (h !== words.was) $("#say").innerHTML = words.was = h;
+}
+function flash(t) { const e = $("#say"); clearTimeout(flashT); e.className = "warn"; e.textContent = t; words.was = ""; flashT = setTimeout(() => { flashT = 0; words() }, 3500) }
+function mode(on) { if (playing) stop(); erasing = on; hot = null; label(""); words(); hover(); draw() }
+
+// ---- 見つけた物
+let findT = 0;
+function search() {                            // 手が止まったら、このコマで切り抜けそうな物を探しておく
+  const key = [S.id, S.cur, S.base, S.wear].join(); if (key === thingsKey && !finding) return;
+  if (key !== search.key) { things = []; hot = null; thingsKey = ""; search.key = key; clearTimeout(findT); finding = false }
+  else if (finding || findT) return;
+  if (S.jobOn || !S.ready) { search.key = ""; return }
+  findT = setTimeout(async () => {
+    findT = 0; finding = true; words();
+    let r = null; try { const a = await fetch(`/api/project/${S.id}/things/${S.cur}`); if (a.ok) r = await a.json() } catch (e) { }
+    if (key !== search.key) return;
+    finding = false; if (r) { things = r.list; thingsKey = key } else search.key = ""; words(); hover(); draw();
+  }, 220);
+}
+const inside = (polys, x, y) => { let c = false; for (const p of polys) for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) if ((p[i + 1] > y) !== (p[j + 1] > y) && x < (p[j] - p[i]) * (y - p[i + 1]) / (p[j + 1] - p[i + 1]) + p[i]) c = !c; return c };
+let selC = null;
+function chosen(x, y) {                        // その場所は、もう選ばれているか
+  if (!imgO || !S.any) return false;
+  if (!selC || selC.src !== imgO) { const c = new OffscreenCanvas(480, 270), g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(imgO, 0, 0, 480, 270); selC = { src: imgO, g } }
+  return selC.g.getImageData(Math.floor(x / S.w * 480), Math.floor(y / S.h * 270), 1, 1).data[3] > 50;
+}
+function label(t) { const g = $("#tag"); g.style.display = t ? "block" : "none"; if (!t) return; g.textContent = t; const [x, y] = map(H, ...mouse), r = g.getBoundingClientRect(); g.style.left = Math.min(box().width - r.width - 4, x + 16) + "px"; g.style.top = Math.max(4, Math.min(box().height - r.height - 4, y + 16)) + "px" }
+async function hover() {
+  if (!active() || playing || !mouse || drag || !(minus() ? S.ready : thingsKey)) { hot = null; label(""); return }
+  const [x, y] = mouse; if (minus() !== chosen(x, y)) { hot = null; label(""); return draw() }     // 足すときは選んでいない所、消すときは選んだ所だけが光る
+  const t = minus() ? null : things.filter(t => inside(t.poly, x, y)).sort((a, b) => a.area - b.area)[0];
+  if (t) { hot = t; label(t.name + (t.parts.length ? `（${t.parts.join("・")}込み）` : "") + " を選ぶ"); draw(); return }
+  if (hot && hot.k === undefined && inside(hot.poly, x, y)) return label(minus() ? "ここを消す" : "ここを選ぶ");
+  hot = null; label(""); draw(); if (guessing || S.jobOn) return;
+  guessing = true; const key = thingsKey;      // 一覧に無い所は、指した物をその場で調べる
+  try { const a = await fetch(`/api/project/${S.id}/guess/${S.cur}?x=${x.toFixed(1)}&y=${y.toFixed(1)}`); if (a.ok && key === thingsKey) { const p = (await a.json()).poly; if (mouse && p.length && inside(p, x, y) && (!hot || hot.k === undefined)) hot = { poly: p, x, y } } } catch (e) { }
+  guessing = false; draw(); if (mouse && (mouse[0] !== x || mouse[1] !== y)) hover(); else if (hot) label(minus() ? "ここを消す" : "ここを選ぶ");
+}
+
+// ---- 操作
+const pos = e => { const r = box(), p = map(inv, e.clientX - r.left, e.clientY - r.top); return [Math.max(0, Math.min(S.w - 1, p[0])), Math.max(0, Math.min(S.h - 1, p[1]))] };
+addEventListener("contextmenu", e => e.preventDefault());
+addEventListener("mousedown", e => {
+  if (!active() || !H || !e.target.closest("#stage") || e.target.closest("button")) return; if (playing) { e.preventDefault(); return stop() }
+  if (e.button === 1) { e.preventDefault(); const x = e.clientX - Z.x, y = e.clientY - Z.y, mv = v => { Z.x = v.clientX - x; Z.y = v.clientY - y; fit(); draw() }, up = () => { removeEventListener("mousemove", mv, true); removeEventListener("mouseup", up, true) }; addEventListener("mousemove", mv, true); addEventListener("mouseup", up, true); return }
+  if (look !== "over") see("over");
+  e.preventDefault(); act("down"); mouse = pos(e); alt = e.altKey || e.button === 2;
+  drag = { pts: [mouse], minus: minus(), at: [e.clientX, e.clientY], moved: false, hot }; label(""); act("drag", { on: true }); draw();
+});
+addEventListener("mousemove", e => {
+  if (!active() || !H) return;
+  if (edge) return; if (!drag && !e.target.closest("#stage")) { mouse = hot = null; label(""); return draw() }
+  mouse = pos(e); if (!drag) { alt = e.altKey; hover(); return draw() }
+  const far = Math.hypot(e.clientX - drag.at[0], e.clientY - drag.at[1]);
+  if (far > 5) drag.moved = true; const l = drag.pts.at(-1); if (Math.hypot(mouse[0] - l[0], mouse[1] - l[1]) >= 2) drag.pts.push(mouse);
+  draw();
+});
+addEventListener("mouseup", e => {
+  if (!drag) return; const d = drag; drag = null; act("drag", { on: false }); if (!active()) return;
+  if (!d.moved) { const [x, y] = d.pts[0], h = d.hot; act("pick", { ...(h && h.k !== undefined ? { k: h.k } : { x: h ? h.x : x, y: h ? h.y : y }), mode: d.minus ? "erase" : "add" }) }
+  else act("stroke", { pts: d.pts.map(p => p.map(Math.round)), minus: d.minus });
+  hot = null; alt = e.altKey; draw();
+});
+document.addEventListener("mouseleave", () => { if (!drag) { mouse = hot = null; label(""); draw() } });
+addEventListener("keydown", e => { if (e.key === "Alt" || e.key === "Tab" || e.key === " ") e.preventDefault(); if (e.key === "Alt") { if (!alt) { alt = true; hot = null; words(); hover() } return draw() } if (active()) { if ((e.ctrlKey || e.metaKey) && !/^[zZ]$/.test(e.key)) return; e.preventDefault();
+  const k = e.key.toLowerCase(), n = e.shiftKey ? 10 : 1; if (popped()) { if (k === "escape") pop(popped(), false); return }
+  if (k === "arrowright") act("step", { d: n }); else if (k === "arrowleft") act("step", { d: -n }); else if (k === "i") act("seg", { how: "in" }); else if (k === "o") act("seg", { how: "out" });
+  else if (k === "z" && (e.ctrlKey || e.metaKey)) act("undo"); else if (k === "escape") act("finish"); else if (k === "[" || k === "]") act("size", { k: k === "]" ? 1.25 : .8 });
+  else if (k === " ") play() } });
+addEventListener("keyup", e => { if (e.key === "Alt") { e.preventDefault(); alt = false; hot = null; words(); hover(); draw() } });
+addEventListener("blur", () => { if (alt) { alt = false; words(); draw() } });
+addEventListener("wheel", e => { e.preventDefault(); const r = box(); if (e.ctrlKey) { if (H) zoom(Math.exp(-e.deltaY / 400), e.clientX - r.left, e.clientY - r.top) } else if (playing) stop(); else act("step", { d: e.deltaY > 0 ? 1 : -1 }) }, { passive: false });
+for (const [b, a, o] of [["in", "seg", { how: "in" }], ["out", "seg", { how: "out" }], ["undo", "undo"], ["end", "finish"]]) $("#" + b).onclick = e => { e.currentTarget.blur(); act(a, o) };
+const pop = (id, on) => { $(id).style.display = on ? "block" : "none" }, popped = () => ["#help", "#ask"].find(i => $(i).style.display === "block");
+$("#quit").onclick = e => { e.currentTarget.blur(); if (playing) stop(); if (S && S.made) pop("#ask", true); else act("finish") }; $("#ask0").onclick = () => pop("#ask", false); $("#ask1").onclick = () => { pop("#ask", false); act("cancel") };
+$("#plus").onclick = () => mode(false); $("#minus").onclick = () => mode(true); $("#play").onclick = play; $("#size").oninput = e => act("size", { v: +e.target.value }); $("#full").onclick = () => { Z.k = 1; fit(); draw() }; for (const b of document.querySelectorAll(".seg3 button")) b.onclick = () => see(b.dataset.v); $("#help1").onclick = () => pop("#help", true); $("#help0").onclick = () => pop("#help", false);
+
+// ---- 区間の帯
+let edge = null;
+function strip() {
+  if (!S || edge || playing) return; clock(S.cur); const e = $("#strip"), n = Math.max(1, S.frames - 1), pc = f => f / n * 100 + "%"; e.style.display = S.frames > 1 ? "" : "none";
+  const bar = (c, [a, b], d = "") => `<div class="${c}"${d} style="left:${pc(a)};width:max(3px,${(b - a) / n * 100}%)"></div>`, io = (k, s, f) => `<div class="io" data-k="${k}" data-s="${s}" style="left:${pc(f)}"></div>`;
+  const t = '<div class="rail"></div>' + S.segs.map(x => bar("sg", x, ` data-a="${x[0]}"`)).join("") + (S.jobOn ? S.seen : S.ok ? S.segs : []).map(x => bar("dn", x)).join("") + S.segs.map(([a, b], k) => io(k, 0, a) + io(k, 1, b)).join("") + `<div class="head" style="left:${pc(S.cur)}"></div>`;
+  if (t !== strip.was) { strip.was = t; e.innerHTML = t }
+}
+$("#strip").addEventListener("mousedown", e => {
+  e.preventDefault(); e.stopPropagation(); const d = e.target.dataset, at = v => { const r = $("#strip").getBoundingClientRect(); return Math.max(0, Math.min(S.frames - 1, Math.round((v.clientX - r.left) / r.width * (S.frames - 1)))) };
+  if (playing) stop(); if (e.button === 2) { if (d.a !== undefined) act("seg", { how: "del", f: +d.a }); return } if (e.button) return;
+  const io = d.k !== undefined, k = +d.k, s = +d.s, segs = S.segs.map(x => [...x]); if (io) edge = e.target; else act("seek", { f: at(e) });
+  const mv = v => { let f = at(v); if (io) { f = Math.max(s ? segs[k][0] : k ? segs[k - 1][1] + 1 : 0, Math.min(s ? k < segs.length - 1 ? segs[k + 1][0] - 1 : S.frames - 1 : segs[k][1], f)); segs[k][s] = f; edge.style.left = f / (S.frames - 1) * 100 + "%" } act("seek", { f }) };
+  const up = () => { removeEventListener("mousemove", mv, true); removeEventListener("mouseup", up, true); if (io) { edge = null; strip.was = ""; act("seg", { how: "set", segs }) } };
+  addEventListener("mousemove", mv, true); addEventListener("mouseup", up, true);
+});
+
+bc.onmessage = e => {
+  const m = e.data; if (m.act) return;
+  if (m.t === "flash") return active() && flash(m.text);
+  if (m.t !== "state") return;
+  const was = S; S = m; if (!active() || !S.id) { label(""); return draw() }
+  if (!was || was.id !== S.id) { shown = ""; hot = null; erasing = false; playing = false; Z.k = 1; pop("#help", false); pop("#ask", false) }
+  if (!S.any) erasing = false;
+  fit(); words(); load(); search(); if (document.activeElement !== $("#size")) $("#size").value = S.brush; strip(); draw();
+};
+see("over"); act("hello");
+</script></body></html>
